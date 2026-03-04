@@ -1,0 +1,7 @@
+//# publish --print-bytecode --bytecode-version 11
+module 0x66::test_const_zero_returns_invalid
+
+// Invalid: const accessor must return exactly one value (zero return types)
+#[const] public fun const$MY_VAL()
+    nop
+    ret

@@ -62,7 +62,6 @@ use async_trait::async_trait;
 use clap::{Parser, Subcommand, ValueEnum};
 use colored::Colorize;
 use itertools::Itertools;
-use move_binary_format::file_format_common::{write_u64_as_uleb128, BinaryData};
 use move_command_line_common::{address::NumericalAddress, env::MOVE_HOME};
 use move_core_types::{
     identifier::Identifier,
@@ -2663,11 +2662,7 @@ impl Display for FunctionArgType {
             FunctionArgType::Raw => write!(f, "raw"),
             FunctionArgType::Struct { type_tag } => write!(f, "{}", type_tag.to_canonical_string()),
             FunctionArgType::Enum { type_tag, variant } => {
-                if variant.is_empty() {
-                    write!(f, "{}", type_tag.to_canonical_string())
-                } else {
-                    write!(f, "{}::{}", type_tag.to_canonical_string(), variant)
-                }
+                write!(f, "{}::{}", type_tag.to_canonical_string(), variant)
             },
         }
     }
@@ -2784,17 +2779,16 @@ impl FunctionArgType {
                 arg: self.parse_arg_str(value.as_str())?,
             }),
             serde_json::Value::Array(_) => {
-                let mut bcs = BinaryData::new(); // BCS representation of argument.
+                let mut bcs: Vec<u8> = vec![]; // BCS representation of argument.
                 let mut common_sub_arg_depth = None;
                 // Prepend argument sequence length to BCS bytes vector.
-                write_u64_as_uleb128(&mut bcs, arg.as_array().unwrap().len() as u64)
-                    .map_err(|e| CliError::CommandArgumentError(e.to_string()))?;
+                write_u64_as_uleb128(&mut bcs, arg.as_array().unwrap().len());
                 // Loop over all of the vector's sub-arguments, which may also be vectors:
                 for sub_arg in arg.as_array().unwrap() {
                     let ArgWithType {
                         _ty: _,
                         _vector_depth: sub_arg_depth,
-                        arg: sub_arg_bcs,
+                        arg: mut sub_arg_bcs,
                     } = self.parse_arg_json(sub_arg)?;
                     // Verify all sub-arguments have same depth.
                     if let Some(check_depth) = common_sub_arg_depth {
@@ -2805,14 +2799,13 @@ impl FunctionArgType {
                         }
                     };
                     common_sub_arg_depth = Some(sub_arg_depth);
-                    bcs.extend(&sub_arg_bcs) // Append sub-argument BCS.
-                        .map_err(|e| CliError::CommandArgumentError(e.to_string()))?;
+                    bcs.append(&mut sub_arg_bcs); // Append sub-argument BCS.
                 }
                 // Default sub-argument depth is 0 for when no sub-arguments were looped over.
                 Ok(ArgWithType {
                     _ty: self.clone(),
                     _vector_depth: common_sub_arg_depth.unwrap_or(0) + 1,
-                    arg: bcs.into_inner(),
+                    arg: bcs,
                 })
             },
             serde_json::Value::Null => {
@@ -2821,6 +2814,20 @@ impl FunctionArgType {
             serde_json::Value::Object(_) => Err(CliError::CommandArgumentError(
                 "JSON object argument".to_string(),
             )),
+        }
+    }
+}
+
+// TODO use from move_binary_format::file_format_common if it is made public.
+pub(crate) fn write_u64_as_uleb128(binary: &mut Vec<u8>, mut val: usize) {
+    loop {
+        let cur = val & 0x7F;
+        if cur != val {
+            binary.push((cur | 0x80) as u8);
+            val >>= 7;
+        } else {
+            binary.push(cur as u8);
+            break;
         }
     }
 }
