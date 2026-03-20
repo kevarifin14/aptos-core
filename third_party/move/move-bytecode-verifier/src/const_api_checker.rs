@@ -1,18 +1,17 @@
-// Copyright (c) The Diem Core Contributors
 // Copyright (c) The Move Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-//! This module validates functions with the `ConstantAccessor` attribute.
+//! This module validates functions with the [ConstantAccessor] attribute.
 //!
 //! For each non-private constant, the Move compiler generates an accessor function
-//! named `const$<NAME>` that carries the `ConstantAccessor` attribute. External
+//! named `const$<NAME>` that carries the [ConstantAccessor] attribute. External
 //! callers access the constant's value through this function.
 //!
 //! ## Validation rules
 //!
 //! ### Phase 1: Name/Attribute correspondence (bidirectional)
-//! - A function whose name starts with `const$` MUST carry `ConstantAccessor`.
-//! - A function carrying `ConstantAccessor` MUST have a name starting with `const$`.
+//! - A function whose name starts with `const$` MUST carry [ConstantAccessor].
+//! - A function carrying [ConstantAccessor] MUST have a name starting with `const$`.
 //!
 //! ### Phase 2: Implementation invariants
 //! - No parameters (constants are values, not references).
@@ -44,7 +43,7 @@ fn is_const_accessor_name(function_name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Check well-formedness of a `ConstantAccessor` attribute.
+/// Check well-formedness of a [ConstantAccessor] attribute.
 ///
 /// Phase 1 enforces the bidirectional name ↔ attribute correspondence.
 /// Phase 2 validates signature and bytecode body.
@@ -64,7 +63,7 @@ pub fn check_const_accessor_impl(
     if attr_count > 1 {
         return Err(
             PartialVMError::new(StatusCode::INVALID_CONST_API_CODE).with_message(
-                "function has multiple ConstantAccessor attributes; at most one is allowed",
+                "function has multiple #[const] attributes; at most one is allowed",
             ),
         );
     }
@@ -74,12 +73,12 @@ pub fn check_const_accessor_impl(
     match (has_const_name, has_const_attr) {
         (true, false) => {
             return Err(PartialVMError::new(StatusCode::INVALID_CONST_API_CODE).with_message(
-                "function name matches `const$` pattern but is missing the ConstantAccessor attribute",
+                "function name matches `const$` pattern but is missing the #[const] attribute",
             ));
         },
         (false, true) => {
             return Err(PartialVMError::new(StatusCode::INVALID_CONST_API_CODE).with_message(
-                "function has ConstantAccessor attribute but its name does not match the `const$<NAME>` pattern",
+                "function has #[const] attribute but its name does not match the `const$<NAME>` pattern",
             ));
         },
         (false, false) => return Ok(()), // Regular function – nothing to check.
@@ -96,6 +95,12 @@ pub fn check_const_accessor_impl(
                 .with_message("const accessor function must have a code body (cannot be native)"));
         },
     };
+
+    // No type parameters.
+    if !handle.type_parameters.is_empty() {
+        return Err(PartialVMError::new(StatusCode::INVALID_CONST_API_CODE)
+            .with_message("const accessor function must have no type parameters"));
+    }
 
     // No parameters.
     let params = module.signature_at(handle.parameters);

@@ -1,0 +1,7 @@
+//# publish --print-bytecode --bytecode-version 11
+module 0x66::test_const_type_param_invalid
+
+// Invalid: const accessor must have no type parameters
+#[const] public fun const$MY_VAL<T>(): u64
+    ld_u64 42
+    ret
