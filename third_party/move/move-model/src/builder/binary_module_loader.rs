@@ -513,7 +513,6 @@ impl<'a> BinaryModuleLoader<'a> {
                 FunctionAttribute::ConstantAccessor => {
                     add_attribute(CONST, None);
                 },
-                FunctionAttribute::Immutable => {},
             }
         }
 

@@ -23,7 +23,7 @@ use move_binary_format::{
         CompiledModule, CompiledScript, FunctionDefinition, FunctionDefinitionIndex,
         IdentifierIndex, TableIndex,
     },
-    file_format_common::VERSION_10,
+    file_format_common::{VERSION_10, VERSION_11},
     IndexKind,
 };
 use move_core_types::vm_status::StatusCode;
@@ -87,11 +87,9 @@ impl<'a> CodeUnitVerifier<'a> {
                 .map_err(|err| err.at_index(IndexKind::FunctionDefinition, index.0))?;
             }
 
-            // VERSION_11+ attribute checks: constant accessor validation and
-            // #[immutable] transitive call check.
+            // VERSION_11+ attribute checks: constant accessor validation.
             if module.version() >= VERSION_11 {
                 const_api_checker::check_const_accessor_impl(module, function_definition)
-                    .map_err(|err| err.at_index(IndexKind::FunctionDefinition, index.0))?;::check_immutable_transitive_calls(module, function_definition)
                     .map_err(|err| err.at_index(IndexKind::FunctionDefinition, index.0))?;
             }
 

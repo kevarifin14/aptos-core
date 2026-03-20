@@ -617,7 +617,6 @@ impl AsmParser {
                             FunctionAttribute::BorrowFieldMutable(parse_u16_param(parser)?)
                         },
                         "const" => FunctionAttribute::ConstantAccessor,
-                        "immutable" => FunctionAttribute::Immutable,
                         _ => {
                             return Err(error(
                                 parser.next_loc,
