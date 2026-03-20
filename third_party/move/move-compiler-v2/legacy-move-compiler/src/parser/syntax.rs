@@ -3459,7 +3459,14 @@ fn parse_struct_decl(
                 .env
                 // `parse_visibility` only ever produces Public/Script/Friend/Package,
                 // all of which carry a source location, so `loc()` is always Some here.
-                .add_diag(diag!(Syntax::InvalidModifier, (vis.loc().expect("parsed visibility always has a source location"), msg)));
+                .add_diag(diag!(
+                    Syntax::InvalidModifier,
+                    (
+                        vis.loc()
+                            .expect("parsed visibility always has a source location"),
+                        msg
+                    )
+                ));
         },
         Some(vis) => {
             visibility = vis;
@@ -3708,7 +3715,9 @@ fn parse_constant_decl(
     let visibility = if let Some(vis) = visibility {
         // `parse_visibility` only ever produces Public/Script/Friend/Package, all of which
         // carry a source location, so `loc()` is always Some here.
-        let vis_loc = vis.loc().expect("parsed visibility always has a source location");
+        let vis_loc = vis
+            .loc()
+            .expect("parsed visibility always has a source location");
         if !require_move_version(
             LanguageVersion::V2_5,
             context,
