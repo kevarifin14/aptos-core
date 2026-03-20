@@ -6,8 +6,4 @@ module 0x42::m {
 
     // private const with no users: SHOULD warn
     const INTERNAL: u64 = 42;
-
-    public fun api(): u64 {
-        MAX
-    }
 }

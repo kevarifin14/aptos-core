@@ -184,8 +184,14 @@ pub trait MoveTestAdapter<'a>: Sized {
         CompiledModule,
         Option<String>,
     )> {
-        let (data, named_addr_opt, module, _opt_model, warnings_opt) =
-            self.compile_module_default(syntax, data, start_line, command_lines_stop, bytecode_version)?;
+        let (data, named_addr_opt, module, _opt_model, warnings_opt) = self
+            .compile_module_default(
+                syntax,
+                data,
+                start_line,
+                command_lines_stop,
+                bytecode_version,
+            )?;
         Ok((data, named_addr_opt, module, warnings_opt))
     }
 
@@ -377,8 +383,13 @@ pub trait MoveTestAdapter<'a>: Sized {
                         move_asm::disassembler::disassemble_script(String::new(), &script)?
                     },
                     PrintBytecodeInputChoice::Module => {
-                        let (_data, _named_addr_opt, module, _warnings_opt) =
-                            self.compile_module(syntax, data, start_line, command_lines_stop, None)?;
+                        let (_data, _named_addr_opt, module, _warnings_opt) = self.compile_module(
+                            syntax,
+                            data,
+                            start_line,
+                            command_lines_stop,
+                            None,
+                        )?;
                         self.cross_compile_task(&source);
                         self.cross_compile_module(&module)
                             .unwrap_or_else(|e| panic!("cross-compilation failed: {}", e));
@@ -397,8 +408,13 @@ pub trait MoveTestAdapter<'a>: Sized {
                 extra_args,
             ) => {
                 let syntax = syntax.unwrap_or_else(|| self.default_syntax());
-                let (data, named_addr_opt, module, warnings_opt) =
-                    self.compile_module(syntax, data, start_line, command_lines_stop, bytecode_version)?;
+                let (data, named_addr_opt, module, warnings_opt) = self.compile_module(
+                    syntax,
+                    data,
+                    start_line,
+                    command_lines_stop,
+                    bytecode_version,
+                )?;
                 self.register_temp_filename(&data);
                 // If bytecode printing is enabled, call the disassembler.
                 let printed = if print_bytecode {

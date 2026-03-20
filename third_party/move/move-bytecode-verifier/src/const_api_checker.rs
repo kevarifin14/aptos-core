@@ -25,7 +25,7 @@ use move_binary_format::{
     access::ModuleAccess,
     errors::{PartialVMError, PartialVMResult},
     file_format::{
-        Bytecode, CodeUnit, CompiledModule, FunctionAttribute, FunctionDefinition, SignatureToken,
+        Bytecode, CompiledModule, FunctionAttribute, FunctionDefinition, SignatureToken,
     },
 };
 use move_core_types::{
@@ -61,20 +61,19 @@ pub fn check_const_accessor_impl(
         .filter(|a| matches!(a, FunctionAttribute::ConstantAccessor))
         .count();
     if attr_count > 1 {
-        return Err(
-            PartialVMError::new(StatusCode::INVALID_CONST_API_CODE).with_message(
-                "function has multiple #[const] attributes; at most one is allowed",
-            ),
-        );
+        return Err(PartialVMError::new(StatusCode::INVALID_CONST_API_CODE)
+            .with_message("function has multiple #[const] attributes; at most one is allowed"));
     }
     let has_const_attr = attr_count == 1;
 
     // Phase 1: bidirectional correspondence
     match (has_const_name, has_const_attr) {
         (true, false) => {
-            return Err(PartialVMError::new(StatusCode::INVALID_CONST_API_CODE).with_message(
-                "function name matches `const$` pattern but is missing the #[const] attribute",
-            ));
+            return Err(
+                PartialVMError::new(StatusCode::INVALID_CONST_API_CODE).with_message(
+                    "function name matches `const$` pattern but is missing the #[const] attribute",
+                ),
+            );
         },
         (false, true) => {
             return Err(PartialVMError::new(StatusCode::INVALID_CONST_API_CODE).with_message(
@@ -117,7 +116,14 @@ pub fn check_const_accessor_impl(
     }
     let declared_return_type = &returns.0[0];
 
-    validate_const_accessor_body(module, code, declared_return_type)
+    // No locals (the body is a single load + Ret; locals would be dead).
+    let locals = module.signature_at(code.locals);
+    if !locals.0.is_empty() {
+        return Err(PartialVMError::new(StatusCode::INVALID_CONST_API_CODE)
+            .with_message("const accessor function must have no locals"));
+    }
+
+    validate_const_accessor_body(module, &code.code, declared_return_type)
 }
 
 /// Validate that the body of a constant accessor is a single load instruction followed by `Ret`,
@@ -144,10 +150,10 @@ pub fn check_const_accessor_impl(
 /// This mirrors what the Move compiler generates and keeps the verifier rule unambiguous.
 fn validate_const_accessor_body(
     module: &CompiledModule,
-    code: &CodeUnit,
+    instrs: &[Bytecode],
     declared_return_type: &SignatureToken,
 ) -> PartialVMResult<()> {
-    if code.code.len() != 2 {
+    if instrs.len() != 2 {
         return Err(
             PartialVMError::new(StatusCode::INVALID_CONST_API_CODE).with_message(
                 "const accessor function body must contain exactly 2 instructions: a load and Ret",
@@ -156,12 +162,12 @@ fn validate_const_accessor_body(
     }
 
     // Last instruction must be Ret.
-    if !matches!(code.code[1], Bytecode::Ret) {
+    if !matches!(instrs[1], Bytecode::Ret) {
         return Err(PartialVMError::new(StatusCode::INVALID_CONST_API_CODE)
             .with_message("const accessor function body must end with Ret"));
     }
 
-    let load_instr = &code.code[0];
+    let load_instr = &instrs[0];
 
     match declared_return_type {
         // Primitive types: require the exact typed push instruction.
@@ -245,15 +251,15 @@ fn validate_const_accessor_body(
         },
         // address and vector<_> must use LdConst with a matching pool type.
         SignatureToken::Address | SignatureToken::Vector(_) => {
-            let const_idx = match load_instr {
-                Bytecode::LdConst(idx) => *idx,
-                _ => {
-                    return Err(PartialVMError::new(StatusCode::INVALID_CONST_API_CODE)
-                        .with_message(format!(
-                            "const accessor for {:?} must begin with LdConst",
-                            declared_return_type
-                        )));
-                },
+            let const_idx = if let Bytecode::LdConst(idx) = load_instr {
+                *idx
+            } else {
+                return Err(
+                    PartialVMError::new(StatusCode::INVALID_CONST_API_CODE).with_message(format!(
+                        "const accessor for {:?} must begin with LdConst",
+                        declared_return_type
+                    )),
+                );
             };
             let const_type = &module.constant_at(const_idx).type_;
             if const_type != declared_return_type {
@@ -266,7 +272,13 @@ fn validate_const_accessor_body(
                 );
             }
         },
-        _ => {
+        SignatureToken::Signer
+        | SignatureToken::Function(_, _, _)
+        | SignatureToken::Struct(_)
+        | SignatureToken::StructInstantiation(_, _)
+        | SignatureToken::Reference(_)
+        | SignatureToken::MutableReference(_)
+        | SignatureToken::TypeParameter(_) => {
             return Err(
                 PartialVMError::new(StatusCode::INVALID_CONST_API_CODE).with_message(format!(
                     "const accessor has unsupported return type {:?}",
