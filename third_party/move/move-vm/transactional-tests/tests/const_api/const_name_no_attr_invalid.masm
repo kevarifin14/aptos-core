@@ -1,4 +1,4 @@
-//# publish --print-bytecode
+//# publish --print-bytecode --bytecode-version 11
 module 0x66::test_const_name_no_attr
 
 // Invalid: name matches const$ pattern but is missing the ConstantAccessor attribute

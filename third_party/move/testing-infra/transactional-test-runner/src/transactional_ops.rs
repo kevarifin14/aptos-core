@@ -223,6 +223,7 @@ where
                     gas_budget: _,
                     syntax,
                     print_bytecode: _,
+                    bytecode_version: _,
                 },
                 _extra_args,
             ) => {
@@ -232,6 +233,7 @@ where
                     task.data,
                     task.start_line,
                     task.command_lines_stop,
+                    None,
                 )?;
 
                 // Track the module for function resolution

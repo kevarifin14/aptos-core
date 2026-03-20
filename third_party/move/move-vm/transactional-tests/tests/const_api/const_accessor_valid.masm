@@ -1,4 +1,4 @@
-//# publish --print-bytecode
+//# publish --print-bytecode --bytecode-version 11
 module 0x66::test_const_accessor_valid
 
 // Valid: const$MY_U64 carries #[const] and body is LdU64(42) + Ret

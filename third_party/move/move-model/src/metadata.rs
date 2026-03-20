@@ -273,7 +273,7 @@ impl FromStr for LanguageVersion {
             "2.5" => Ok(Self::V2_5),
             "2.6" => Ok(Self::V2_6),
             _ => bail!(
-                "unrecognized language version \"{}\" (supported versions: \"1\", \"2\", \"2.0-2.5\")",
+                "unrecognized language version \"{}\" (supported versions: \"1\", \"2\", \"2.0-2.6\")",
                 s
             ),
         }
