@@ -1,5 +1,5 @@
 processed 1 task
-task 0 lines 1-8:  publish --print-bytecode --bytecode-version 11 [module 0x66::test_const_wrong_body]
+task 0 lines 1-6:  publish --print-bytecode --bytecode-version 11 [module 0x66::test_const_wrong_body]
 Error: Unable to publish module '0000000000000000000000000000000000000000000000000000000000000066::test_const_wrong_body'. Got VMError: {
     major_status: INVALID_CONST_API_CODE,
     sub_status: None,
