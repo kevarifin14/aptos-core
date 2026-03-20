@@ -1,144 +1,91 @@
-// -- Model dump before first bytecode pipeline
-module 0x42::m {
-    struct T {
-        dummy_field: bool,
-    }
-    struct G<T> {
-        dummy_field: bool,
-    }
-    struct R {
-        dummy_field: bool,
-    }
-    struct S {
-        dummy_field: bool,
-    }
-    private fun f10(x: u64)
-        reads *(m::make_up_address(x))
-     {
-        Tuple()
-    }
-    private fun f11()
-        !reads *(0x42)
-        !reads *(0x43)
-     {
-        Tuple()
-    }
-    private fun f12()
-     {
-        Tuple()
-    }
-    private fun f2()
-        reads S(*)
-     {
-        Tuple()
-    }
-    private fun f3()
-        writes S(*)
-     {
-        Tuple()
-    }
-    private fun f4()
-        reads S(*)
-     {
-        Tuple()
-    }
-    private fun f5()
-        reads 0x42::*(*)
-     {
-        Tuple()
-    }
-    private fun f6()
-        reads 0x42::m::*(*)
-     {
-        Tuple()
-    }
-    private fun f7()
-        reads *(*)
-     {
-        Tuple()
-    }
-    private fun f8()
-        reads *(0x42)
-     {
-        Tuple()
-    }
-    private fun f9(a: address)
-        reads *(a)
-     {
-        Tuple()
-    }
-    private fun f_multiple()
-        reads R(*)
-        writes T(*)
-        writes S(*)
-        reads G<u64>(*)
-     {
-        Tuple()
-    }
-    private fun make_up_address(_x: u64): address {
-        0x42
-    }
-} // end 0x42::m
 
-// -- Sourcified model before first bytecode pipeline
-module 0x42::m {
-    struct T has store {
-    }
-    struct G<phantom T> has store {
-    }
-    struct R has store {
-    }
-    struct S has store {
-    }
-    fun f10(x: u64)
-        reads *(make_up_address(x))
-    {
-    }
-    fun f11()
-        !reads *(0x42), *(0x43)
-    {
-    }
-    fun f12()
-    {
-    }
-    fun f2()
-        reads S
-    {
-    }
-    fun f3()
-        writes S
-    {
-    }
-    fun f4()
-        reads S
-    {
-    }
-    fun f5()
-        reads 0x42::*::*
-    {
-    }
-    fun f6()
-        reads 0x42::m::*
-    {
-    }
-    fun f7()
-        reads *
-    {
-    }
-    fun f8()
-        reads *(0x42)
-    {
-    }
-    fun f9(a: address)
-        reads *(a)
-    {
-    }
-    fun f_multiple()
-        reads G<u64>, R
-        writes S, T
-    {
-    }
-    fun make_up_address(_x: u64): address {
-        @0x42
-    }
-}
+Diagnostics:
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+  ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:8:20
+  │
+8 │     fun f2() reads S {
+  │                    ^^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:11:21
+   │
+11 │     fun f3() writes S {
+   │                     ^^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:14:20
+   │
+14 │     fun f4() reads S(*) {
+   │                    ^^^^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:17:28
+   │
+17 │     fun f_multiple() reads R writes T, S reads G<u64> {
+   │                            ^^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:17:37
+   │
+17 │     fun f_multiple() reads R writes T, S reads G<u64> {
+   │                                     ^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:17:40
+   │
+17 │     fun f_multiple() reads R writes T, S reads G<u64> {
+   │                                        ^^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:17:48
+   │
+17 │     fun f_multiple() reads R writes T, S reads G<u64> {
+   │                                                ^^^^^^^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:20:20
+   │
+20 │     fun f5() reads 0x42::*::* {
+   │                    ^^^^^^^^^^^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:23:20
+   │
+23 │     fun f6() reads 0x42::m::* {
+   │                    ^^^^^^^^^^^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:26:20
+   │
+26 │     fun f7() reads *(*) {
+   │                    ^^^^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:29:20
+   │
+29 │     fun f8() reads *(0x42) {
+   │                    ^^^^^^^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:32:30
+   │
+32 │     fun f9(a: address) reads *(a) {
+   │                              ^^^^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:35:27
+   │
+35 │     fun f10(x: u64) reads *(make_up_address(x)) {
+   │                           ^^^^^^^^^^^^^^^^^^^^^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:42:22
+   │
+42 │     fun f11() !reads *(0x42), *(0x43) {
+   │                      ^^^^^^^
+
+error: not supported before language version `2.6-unstable`: read/write access specifiers.
+   ┌─ tests/checking-lang-v2.5/access_specifiers/access_ok.move:42:31
+   │
+42 │     fun f11() !reads *(0x42), *(0x43) {
+   │                               ^^^^^^^
