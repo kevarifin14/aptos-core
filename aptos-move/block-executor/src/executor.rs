@@ -16,7 +16,7 @@ use crate::{
     explicit_sync_wrapper::ExplicitSyncWrapper,
     limit_processor::BlockGasLimitProcessor,
     scheduler::{DependencyStatus, ExecutionTaskType, Scheduler, SchedulerTask, Wave},
-    scheduler_v2::{AbortManager, SchedulerV2, TaskKind},
+    scheduler_v2::{AbortManager, CommitResult, SchedulerV2, TaskKind},
     scheduler_wrapper::SchedulerWrapper,
     task::{
         AfterMaterializationOutput, BeforeMaterializationOutput, ExecutionStatus, ExecutorTask,
@@ -165,6 +165,39 @@ where
                 )))
             },
         }
+    }
+
+    /// Verifies that all pre-written keys are present in the actual write set.
+    ///
+    /// Pre-write optimization populates the MVHashMap with expected writes before execution.
+    /// If the transaction doesn't actually write those keys (e.g., aborts early), speculative
+    /// reads by other transactions would see incorrect data. This verification ensures that
+    /// all pre-written keys were actually written, triggering fallback to sequential execution
+    /// if not.
+    fn verify_pre_writes(txn: &T, maybe_output: Option<&E::Output>) -> Result<(), PanicError> {
+        let pre_write_entries = T::pre_write_values(txn);
+        if pre_write_entries.is_empty() {
+            return Ok(()); // No pre-writes, nothing to verify
+        }
+
+        // If there are pre-writes, there must be output with matching writes
+        let output = maybe_output.ok_or_else(|| {
+            code_invariant_error(
+                "Pre-write verification failed: transaction with pre-writes produced no output",
+            )
+        })?;
+
+        let output_before_guard = output.before_materialization()?;
+        let resource_write_set = output_before_guard.resource_write_set();
+
+        for (key, _) in pre_write_entries {
+            if !resource_write_set.contains_key(&key) {
+                return Err(code_invariant_error(
+                    "Pre-write verification failed: transaction did not write expected key",
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn process_resource_output_v2(
@@ -440,6 +473,11 @@ where
             return Ok(());
         }
 
+        // Verify that all pre-written keys were actually written by the transaction.
+        // If not, fallback to sequential execution to avoid speculative reads seeing
+        // incorrect pre-write values.
+        Self::verify_pre_writes(txn, maybe_output)?;
+
         // TODO: BlockSTMv2: use estimates for delayed field reads? (see V1 update on abort).
         Self::process_delayed_field_output(
             maybe_output,
@@ -485,7 +523,7 @@ where
                     incarnation,
                     TriompheArc::new(value),
                     None,
-                );
+                )?;
             }
             for (key, delta) in output_before_guard.aggregator_v1_delta_set().into_iter() {
                 prev_modified_aggregator_v1_keys.remove(&key);
@@ -574,6 +612,11 @@ where
         let (processed_output, _) =
             Self::process_execution_result(&execution_result, &mut read_set, idx_to_execute)?;
 
+        // Verify that all pre-written keys were actually written by the transaction.
+        // If not, fallback to sequential execution to avoid speculative reads seeing
+        // incorrect pre-write values.
+        Self::verify_pre_writes(txn, processed_output)?;
+
         let mut prev_modified_resource_keys = last_input_output
             .modified_resource_keys(idx_to_execute)
             .map_or_else(HashSet::new, |keys| keys.map(|(k, _)| k).collect());
@@ -656,7 +699,7 @@ where
                 }
                 versioned_cache
                     .data()
-                    .write(k, idx_to_execute, incarnation, v, maybe_layout);
+                    .write(k, idx_to_execute, incarnation, v, maybe_layout)?;
             }
 
             // Then, apply deltas.
@@ -1469,21 +1512,35 @@ where
         loop {
             while scheduler.commit_hooks_try_lock() {
                 // Perform sequential commit hooks.
-                while let Some((txn_idx, incarnation)) = scheduler.start_commit()? {
-                    self.prepare_and_queue_commit_ready_txn(
-                        txn_idx,
-                        incarnation,
-                        num_txns,
-                        executor,
-                        block,
-                        num_workers as usize,
-                        runtime_environment,
-                        scheduler_wrapper,
-                        shared_sync_params,
-                    )?;
-                }
+                let blocked_by_validation = loop {
+                    match scheduler.start_commit()? {
+                        CommitResult::Ready(txn_idx, incarnation) => {
+                            self.prepare_and_queue_commit_ready_txn(
+                                txn_idx,
+                                incarnation,
+                                num_txns,
+                                executor,
+                                block,
+                                num_workers as usize,
+                                runtime_environment,
+                                scheduler_wrapper,
+                                shared_sync_params,
+                            )?;
+                        },
+                        CommitResult::BlockedByValidation => break true,
+                        CommitResult::None => break false,
+                    }
+                };
 
                 scheduler.commit_hooks_unlock();
+
+                // When blocked by cold validation, break out of the try_lock loop.
+                // Otherwise commit_hooks_unlock re-arms (the txn is Executed), and
+                // we'd spin: try_lock succeeds, start_commit returns
+                // BlockedByValidation, unlock re-arms, repeat.
+                if blocked_by_validation {
+                    break;
+                }
             }
 
             match scheduler.next_task(worker_id)? {
@@ -1754,6 +1811,20 @@ where
         // +1 for potential BlockEpilogue txn.
         let last_input_output = TxnLastInputOutput::new(num_txns + 1);
         let mut versioned_cache = MVHashMap::new();
+        if self.config.local.enable_pre_write {
+            for txn_idx in 0..num_txns {
+                let values = T::pre_write_values(signature_verified_block.get_txn(txn_idx));
+                for (k, v) in values {
+                    // pre-write doesn't need to use write_v2 because there's no dependencies.
+                    versioned_cache
+                        .data()
+                        .write(k, txn_idx, 0, triomphe::Arc::new(v), None)
+                        .map_err(|e| {
+                            error!("Pre-write failed for txn {}: {:?}", txn_idx, e);
+                        })?;
+                }
+            }
+        }
         let scheduler = SchedulerV2::new(num_txns, num_workers);
 
         let shared_sync_params: SharedSyncParams<'_, T, E, S> = SharedSyncParams {
@@ -1880,6 +1951,19 @@ where
         );
 
         let mut versioned_cache = MVHashMap::new();
+        if self.config.local.enable_pre_write {
+            for txn_idx in 0..signature_verified_block.num_txns() as u32 {
+                let values = T::pre_write_values(signature_verified_block.get_txn(txn_idx));
+                for (k, v) in values {
+                    versioned_cache
+                        .data()
+                        .write(k, txn_idx, 0, triomphe::Arc::new(v), None)
+                        .map_err(|e| {
+                            error!("Pre-write failed for txn {}: {:?}", txn_idx, e);
+                        })?;
+                }
+            }
+        }
         let start_shared_counter = gen_id_start_value(false);
         let shared_counter = AtomicU32::new(start_shared_counter);
 
@@ -2129,7 +2213,6 @@ where
             unsync_map.write(key, TriompheArc::new(write_op), None);
         }
 
-        let mut modules_published = false;
         for write in output_before_guard.module_write_set().values() {
             add_module_write_to_module_cache::<T>(
                 write,
@@ -2138,11 +2221,6 @@ where
                 global_module_cache,
                 unsync_map.module_cache(),
             )?;
-            modules_published = true;
-        }
-        // For simplicity, flush layout cache on module publish.
-        if modules_published {
-            global_module_cache.flush_layout_cache();
         }
 
         let mut second_phase = Vec::new();
@@ -2606,7 +2684,9 @@ where
                 .environment()
                 .runtime_environment()
                 .flush_all_caches();
-            module_cache_manager_guard.module_cache_mut().flush();
+            module_cache_manager_guard
+                .module_cache_mut()
+                .flush_all_caches();
 
             info!("parallel execution requiring fallback");
         }

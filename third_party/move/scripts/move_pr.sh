@@ -100,6 +100,7 @@ MOVE_CRATES="\
   -p move-binary-format\
   -p move-compiler-v2\
   -p move-compiler-v2-transactional-tests\
+  -p move-decompiler\
   -p move-linter\
   -p move-prover-boogie-backend\
   -p move-prover\
@@ -108,6 +109,7 @@ MOVE_CRATES="\
   -p move-vm-types\
   -p move-ast-generator-tests\
   -p move-asm\
+  -p move-docgen\
 "
 
 # This is a list of crates for integration testing.
@@ -116,7 +118,6 @@ MOVE_CRATES_INTEGRATION_TEST="\
   -p bytecode-verifier-tests \
   -p bytecode-verifier-transactional-tests \
   -p move-asm \
-  -p move-cli \
   -p move-decompiler \
   -p move-model \
   -p move-package \

@@ -1,5 +1,6 @@
 // Copyright (c) Aptos Foundation
 // Licensed pursuant to the Innovation-Enabling Source Code License, available at https://github.com/aptos-labs/aptos-core/blob/main/LICENSE
+
 use crate::{
     schemes::fptx_weighted::{FPTXWeighted, WeightedBIBEDecryptionKeyShare},
     shared::digest::DigestKey,
@@ -51,15 +52,15 @@ fn weighted_smoke_with_setup<R: RngCore + CryptoRng>(
 
     ek.verify_decryption_key(&d, &dk).unwrap();
 
-    let decrypted_plaintexts: Vec<String> =
-        FPTXWeighted::decrypt(&dk, &[ct.prepare(&d, &pfs).unwrap()]).unwrap();
+    let decrypted_plaintext: String =
+        FPTXWeighted::decrypt(&dk, &ct.prepare(&d, &pfs).unwrap()).unwrap();
 
-    assert_eq!(decrypted_plaintexts[0], plaintext);
+    assert_eq!(decrypted_plaintext, plaintext);
 
     // Test individual decryption
     let eval_proof = FPTXWeighted::eval_proof_for_ct(&pfs, &ct).unwrap();
     let individual_decrypted_plaintext: String =
-        FPTXWeighted::decrypt_individual(&dk, &ct, &d, &eval_proof).unwrap();
+        FPTXWeighted::decrypt_slow(&dk, &ct, &d, &eval_proof).unwrap();
     assert_eq!(individual_decrypted_plaintext, plaintext);
 }
 
@@ -81,7 +82,8 @@ use aptos_crypto::{SigningKey, Uniform};
 use aptos_dkg::pvss::{
     test_utils::NoAux,
     traits::{
-        transcript::HasAggregatableSubtranscript, Convert, HasEncryptionPublicParams, Transcript,
+        transcript::{HasAggregatableSubtranscript, TranscriptCore},
+        Convert, HasEncryptionPublicParams, Transcript,
     },
 };
 
@@ -91,9 +93,9 @@ fn weighted_smoke_with_pvss() {
     let mut rng_aptos = rand::thread_rng();
 
     let tc = WeightedConfigArkworks::new(3, vec![1, 2, 5]).unwrap();
-    let pp = <T as Transcript>::PublicParameters::new_with_commitment_base(
+    let pp = <T as TranscriptCore>::PublicParameters::new_with_commitment_base(
         tc.get_total_weight(),
-        aptos_dkg::pvss::chunky::DEFAULT_ELL_FOR_TESTING,
+        aptos_dkg::pvss::chunky::DEFAULT_ELL_FOR_DEPLOYMENT,
         tc.get_total_num_players(),
         G2Affine::generator(),
         &mut rng_aptos,
@@ -107,10 +109,10 @@ fn weighted_smoke_with_pvss() {
         .map(|ssk| ssk.verifying_key())
         .collect::<Vec<<T as Transcript>::SigningPubKey>>();
 
-    let dks: Vec<<T as Transcript>::DecryptPrivKey> = (0..tc.get_total_num_players())
-        .map(|_| <T as Transcript>::DecryptPrivKey::generate(&mut rng_aptos))
+    let dks: Vec<<T as TranscriptCore>::DecryptPrivKey> = (0..tc.get_total_num_players())
+        .map(|_| <T as TranscriptCore>::DecryptPrivKey::generate(&mut rng_aptos))
         .collect();
-    let eks: Vec<<T as Transcript>::EncryptPubKey> = dks
+    let eks: Vec<<T as TranscriptCore>::EncryptPubKey> = dks
         .iter()
         .map(|dk| dk.to(pp.get_encryption_public_params()))
         .collect();

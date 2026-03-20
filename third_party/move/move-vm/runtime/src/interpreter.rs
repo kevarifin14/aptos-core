@@ -17,8 +17,8 @@ use crate::{
     reentrancy_checker::{CallType, ReentrancyChecker},
     runtime_ref_checks::{FullRuntimeRefCheck, NoRuntimeRefCheck, RefCheckState, RuntimeRefCheck},
     runtime_type_checks::{
-        verify_pack_closure, FullRuntimeTypeCheck, NoRuntimeTypeCheck, RuntimeTypeCheck,
-        UntrustedOnlyRuntimeTypeCheck,
+        check_function_type_count_and_depth, verify_pack_closure, FullRuntimeTypeCheck,
+        NoRuntimeTypeCheck, RuntimeTypeCheck, UntrustedOnlyRuntimeTypeCheck,
     },
     storage::{
         loader::traits::Loader, ty_depth_checker::TypeDepthChecker,
@@ -29,8 +29,7 @@ use crate::{
 use fail::fail_point;
 use itertools::Itertools;
 use move_binary_format::{
-    errors,
-    errors::*,
+    errors::{self, *},
     file_format::{AccessKind, FunctionHandleIndex, FunctionInstantiationIndex, SignatureIndex},
 };
 use move_core_types::{
@@ -47,6 +46,7 @@ use move_vm_types::{
     debug_write, debug_writeln,
     gas::{GasMeter, SimpleInstruction},
     instr::Instruction,
+    limits::check_abort_message_limit,
     loaded_data::{runtime_access_specifier::AccessInstance, runtime_types::Type},
     natives::function::NativeResult,
     ty_interner::InternedTypePool,
@@ -1108,19 +1108,22 @@ where
         if RTTCheck::should_perform_checks(&current_frame.function.function) {
             for i in (0..num_param_tys).rev() {
                 let expected_ty = &function.param_tys()[i];
-                if !mask.is_captured(i) {
+                let arg_ty = if !mask.is_captured(i) {
                     let ty = self.operand_stack.pop_ty()?;
                     // For param type to argument, use assignability
-                    if !ty_args.is_empty() {
+                    if ty_args.is_empty() {
+                        ty.paranoid_check_assignable(expected_ty)?;
+                    } else {
                         let expected_ty = ty_builder.create_ty_with_subst(expected_ty, ty_args)?;
                         ty.paranoid_check_assignable(&expected_ty)?;
-                    } else {
-                        ty.paranoid_check_assignable(expected_ty)?;
                     }
-                    arg_tys.push_front(ty);
+                    ty
+                } else if ty_args.is_empty() {
+                    expected_ty.clone()
                 } else {
-                    arg_tys.push_front(expected_ty.clone())
-                }
+                    ty_builder.create_ty_with_subst(expected_ty, ty_args)?
+                };
+                arg_tys.push_front(arg_ty);
             }
         }
 
@@ -1270,13 +1273,12 @@ where
                     CallType::NativeDynamicDispatch,
                 )?;
 
-                // Checking type of the dispatch target function
-                //
-                // MoveVM will check that the native function that performs the dispatch will have the same
-                // type signature as the dispatch target function except the native function will have an extra argument
-                // in the end to determine which function to jump to. The native function shouldn't switch ordering of arguments.
-                //
-                // Runtime will use such convention to reconstruct the type stack required to perform paranoid mode checks.
+                if function.param_tys().is_empty() {
+                    return Err(PartialVMError::new_invariant_violation(
+                        "Dispatch functions have at least 1 argument (function information)",
+                    ));
+                }
+
                 if function.ty_param_abilities() != target_func.ty_param_abilities()
                     || function.return_tys() != target_func.return_tys()
                     || &function.param_tys()[0..function.param_tys().len() - 1]
@@ -1603,7 +1605,8 @@ where
                         ty,
                         runtime_environment,
                     },
-                    gv.view().unwrap(),
+                    gv.view()
+                        .expect("After successful move_to, global value is set"),
                     true,
                 )?;
                 self.check_access(runtime_environment, AccessKind::Writes, ty, addr)?;
@@ -1864,8 +1867,6 @@ where
 const OPERAND_STACK_SIZE_LIMIT: usize = 1024;
 const CALL_STACK_SIZE_LIMIT: usize = 1024;
 pub(crate) const ACCESS_STACK_SIZE_LIMIT: usize = 256;
-
-const ABORT_MESSAGE_SIZE_LIMIT: usize = 1024;
 
 /// The operand and runtime-type stacks.
 pub(crate) struct Stack {
@@ -2235,10 +2236,16 @@ impl Frame {
                     },
                     Instruction::LdConst(idx) => {
                         let constant = self.constant_at(*idx);
+                        let num_nodes = if self.ty_builder.check_depth_on_type_counts_v2 {
+                            let (num_nodes, depth) = constant.type_.num_nodes_with_max_depth();
+                            self.ty_builder
+                                .check_final_size_and_depth(num_nodes as u64, depth as u64)?;
+                            num_nodes
+                        } else {
+                            constant.type_.num_nodes()
+                        };
 
-                        gas_meter.charge_create_ty(NumTypeNodes::new(
-                            constant.type_.num_nodes() as u64,
-                        ))?;
+                        gas_meter.charge_create_ty(NumTypeNodes::new(num_nodes as u64))?;
                         gas_meter.charge_ld_const(NumBytes::new(constant.data.len() as u64))?;
 
                         let val = Value::deserialize_constant(constant).ok_or_else(|| {
@@ -2645,7 +2652,17 @@ impl Frame {
                                 &function,
                                 *mask,
                             )?;
+                        } else if trace_recorder.is_enabled() {
+                            // Otherwise, we run checks async: check the depth of the type.
+                            // This is wasteful but prevents async checks to fail on type
+                            // size limits.
+                            check_function_type_count_and_depth(
+                                self.ty_builder(),
+                                &function,
+                                *mask,
+                            )?;
                         }
+
                         let captured = interpreter.operand_stack.popn(mask.captured_count())?;
                         interpreter.check_depth_of_closure_captured_values(&captured)?;
                         let lazy_function = LazyLoadedFunction::new_resolved(
@@ -2683,6 +2700,23 @@ impl Frame {
                             )
                             .map(Rc::new)?;
                         RTTCheck::check_pack_closure_visibility(&self.function, &function)?;
+                        if RTTCheck::should_perform_checks(&self.function.function) {
+                            verify_pack_closure(
+                                self.ty_builder(),
+                                &mut interpreter.operand_stack,
+                                &function,
+                                *mask,
+                            )?;
+                        } else if trace_recorder.is_enabled() {
+                            // Otherwise, we run checks async: check the depth of the type.
+                            // This is wasteful but prevents async checks to fail on type
+                            // size limits.
+                            check_function_type_count_and_depth(
+                                self.ty_builder(),
+                                &function,
+                                *mask,
+                            )?;
+                        }
 
                         let captured = interpreter.operand_stack.popn(mask.captured_count())?;
                         interpreter.check_depth_of_closure_captured_values(&captured)?;
@@ -2696,15 +2730,6 @@ impl Frame {
                         interpreter
                             .operand_stack
                             .push(Value::closure(Box::new(lazy_function), captured))?;
-
-                        if RTTCheck::should_perform_checks(&self.function.function) {
-                            verify_pack_closure(
-                                self.ty_builder(),
-                                &mut interpreter.operand_stack,
-                                &function,
-                                *mask,
-                            )?;
-                        }
                     },
                     Instruction::ReadRef => {
                         let reference = interpreter.operand_stack.pop_as::<Reference>()?;
@@ -2906,16 +2931,7 @@ impl Frame {
                         // Gas is charged per byte to account for the cost of UTF-8 validation.
                         gas_meter.charge_abort_message(&bytes)?;
 
-                        if bytes.len() > ABORT_MESSAGE_SIZE_LIMIT {
-                            return Err(PartialVMError::new(
-                                StatusCode::ABORT_MESSAGE_LIMIT_EXCEEDED,
-                            )
-                            .with_message(format!(
-                                "Expected at most {} bytes, got {} bytes",
-                                ABORT_MESSAGE_SIZE_LIMIT,
-                                bytes.len()
-                            )));
-                        }
+                        check_abort_message_limit(bytes.len())?;
 
                         let error_message = String::from_utf8(bytes).map_err(|err| {
                             PartialVMError::new(StatusCode::INVALID_ABORT_MESSAGE)
@@ -3093,7 +3109,15 @@ impl Frame {
                         gas_meter.charge_simple_instr(S::Nop)?;
                     },
                     Instruction::VecPack(si, num) => {
-                        let (ty, ty_count) = frame_cache.get_signature_index_type(*si, self)?;
+                        let (ty, ty_count, depth) =
+                            frame_cache.get_signature_index_type(*si, self)?;
+                        if self.ty_builder.check_depth_on_type_counts_v2 {
+                            // Account for new vector node.
+                            self.ty_builder.check_final_size_and_depth(
+                                u64::from(ty_count) + 1,
+                                depth as u64 + 1,
+                            )?;
+                        }
                         gas_meter.charge_create_ty(ty_count)?;
                         interpreter.ty_depth_checker.check_depth_of_type(
                             gas_meter,
@@ -3102,13 +3126,13 @@ impl Frame {
                         )?;
                         gas_meter
                             .charge_vec_pack(interpreter.operand_stack.last_n(*num as usize)?)?;
-                        let elements = interpreter.operand_stack.popn(*num as u16)?;
+                        let elements = interpreter.operand_stack.popn(*num)?;
                         let value = Vector::pack(ty, elements)?;
                         interpreter.operand_stack.push(value)?;
                     },
                     Instruction::VecLen(si) => {
                         let vec_ref = interpreter.operand_stack.pop_as::<VectorRef>()?;
-                        let (_, ty_count) = frame_cache.get_signature_index_type(*si, self)?;
+                        let (_, ty_count, _) = frame_cache.get_signature_index_type(*si, self)?;
                         gas_meter.charge_create_ty(ty_count)?;
                         gas_meter.charge_vec_len()?;
                         let value = vec_ref.len()?;
@@ -3117,7 +3141,7 @@ impl Frame {
                     Instruction::VecImmBorrow(si) => {
                         let idx = interpreter.operand_stack.pop_as::<u64>()? as usize;
                         let vec_ref = interpreter.operand_stack.pop_as::<VectorRef>()?;
-                        let (_, ty_count) = frame_cache.get_signature_index_type(*si, self)?;
+                        let (_, ty_count, _) = frame_cache.get_signature_index_type(*si, self)?;
                         gas_meter.charge_create_ty(ty_count)?;
                         gas_meter.charge_vec_borrow(false)?;
                         let elem = vec_ref.borrow_elem(idx)?;
@@ -3126,7 +3150,7 @@ impl Frame {
                     Instruction::VecMutBorrow(si) => {
                         let idx = interpreter.operand_stack.pop_as::<u64>()? as usize;
                         let vec_ref = interpreter.operand_stack.pop_as::<VectorRef>()?;
-                        let (_, ty_count) = frame_cache.get_signature_index_type(*si, self)?;
+                        let (_, ty_count, _) = frame_cache.get_signature_index_type(*si, self)?;
                         gas_meter.charge_create_ty(ty_count)?;
                         gas_meter.charge_vec_borrow(true)?;
                         let elem = vec_ref.borrow_elem(idx)?;
@@ -3135,14 +3159,14 @@ impl Frame {
                     Instruction::VecPushBack(si) => {
                         let elem = interpreter.operand_stack.pop()?;
                         let vec_ref = interpreter.operand_stack.pop_as::<VectorRef>()?;
-                        let (_, ty_count) = frame_cache.get_signature_index_type(*si, self)?;
+                        let (_, ty_count, _) = frame_cache.get_signature_index_type(*si, self)?;
                         gas_meter.charge_create_ty(ty_count)?;
                         gas_meter.charge_vec_push_back(&elem)?;
                         vec_ref.push_back(elem)?;
                     },
                     Instruction::VecPopBack(si) => {
                         let vec_ref = interpreter.operand_stack.pop_as::<VectorRef>()?;
-                        let (_, ty_count) = frame_cache.get_signature_index_type(*si, self)?;
+                        let (_, ty_count, _) = frame_cache.get_signature_index_type(*si, self)?;
                         gas_meter.charge_create_ty(ty_count)?;
                         let res = vec_ref.pop();
                         gas_meter.charge_vec_pop_back(res.as_ref().ok())?;
@@ -3150,7 +3174,7 @@ impl Frame {
                     },
                     Instruction::VecUnpack(si, num) => {
                         let vec_val = interpreter.operand_stack.pop_as::<Vector>()?;
-                        let (_, ty_count) = frame_cache.get_signature_index_type(*si, self)?;
+                        let (_, ty_count, _) = frame_cache.get_signature_index_type(*si, self)?;
                         gas_meter.charge_create_ty(ty_count)?;
                         gas_meter.charge_vec_unpack(NumArgs::new(*num), vec_val.elem_views())?;
                         let elements = vec_val.unpack(*num)?;
@@ -3162,7 +3186,7 @@ impl Frame {
                         let idx2 = interpreter.operand_stack.pop_as::<u64>()? as usize;
                         let idx1 = interpreter.operand_stack.pop_as::<u64>()? as usize;
                         let vec_ref = interpreter.operand_stack.pop_as::<VectorRef>()?;
-                        let (_, ty_count) = frame_cache.get_signature_index_type(*si, self)?;
+                        let (_, ty_count, _) = frame_cache.get_signature_index_type(*si, self)?;
                         gas_meter.charge_create_ty(ty_count)?;
                         gas_meter.charge_vec_swap()?;
                         vec_ref.swap(idx1, idx2)?;

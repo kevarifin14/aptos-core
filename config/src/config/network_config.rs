@@ -49,6 +49,8 @@ pub const MAX_APPLICATION_MESSAGE_SIZE: usize =
 pub const MAX_FRAME_SIZE: usize = 4 * 1024 * 1024; /* 4 MiB large messages will be chunked into multiple frames and streamed */
 pub const MAX_MESSAGE_SIZE: usize = 64 * 1024 * 1024; /* 64 MiB */
 pub const CONNECTION_BACKOFF_BASE: u64 = 2;
+pub const DEFAULT_PUBLIC_NETWORK_PORT: u16 = 6182;
+pub const DEFAULT_VALIDATOR_NETWORK_PORT: u16 = 6180;
 
 /// Access control policy for peer connections.
 /// Determines which peers are allowed or blocked from connecting.
@@ -129,6 +131,8 @@ pub struct NetworkConfig {
     pub ping_timeout_ms: u64,
     /// Number of failed healthcheck pings until a peer is marked unhealthy
     pub ping_failures_tolerated: u64,
+    /// Whether to disconnect from peers on health check failures
+    pub disconnect_on_health_check_failure: bool,
     /// Maximum number of outbound connections, limited by ConnectivityManager
     pub max_outbound_connections: usize,
     /// Maximum number of outbound connections, limited by PeerManager
@@ -142,6 +146,8 @@ pub struct NetworkConfig {
     /// Access control policy for peer connections. If not specified, all
     /// peers are allowed. Otherwise, the specified policy is enforced.
     pub access_control_policy: Option<AccessControlPolicy>,
+    /// Priority inbound peers that can bypass connection limits
+    pub priority_inbound_peers: Vec<PeerId>,
 }
 
 impl Default for NetworkConfig {
@@ -153,11 +159,15 @@ impl Default for NetworkConfig {
 impl NetworkConfig {
     pub fn network_with_id(network_id: NetworkId) -> NetworkConfig {
         let mutual_authentication = network_id.is_validator_network();
+        let listen_address = format!("/ip4/0.0.0.0/tcp/{}", DEFAULT_VALIDATOR_NETWORK_PORT)
+            .parse()
+            .unwrap();
+
         let mut config = Self {
             discovery_method: DiscoveryMethod::None,
             discovery_methods: Vec::new(),
             identity: Identity::None,
-            listen_address: "/ip4/0.0.0.0/tcp/6180".parse().unwrap(),
+            listen_address,
             mutual_authentication,
             network_id,
             runtime_threads: None,
@@ -172,6 +182,7 @@ impl NetworkConfig {
             ping_interval_ms: PING_INTERVAL_MS,
             ping_timeout_ms: PING_TIMEOUT_MS,
             ping_failures_tolerated: PING_FAILURES_TOLERATED,
+            disconnect_on_health_check_failure: false, // Disabled by default
             max_outbound_connections: MAX_FULLNODE_OUTBOUND_CONNECTIONS,
             max_inbound_connections: MAX_INBOUND_CONNECTIONS,
             max_message_size: MAX_MESSAGE_SIZE,
@@ -182,6 +193,7 @@ impl NetworkConfig {
             max_parallel_deserialization_tasks: None,
             enable_latency_aware_dialing: true,
             access_control_policy: None,
+            priority_inbound_peers: Vec::new(),
         };
 
         // Configure the number of parallel deserialization tasks
