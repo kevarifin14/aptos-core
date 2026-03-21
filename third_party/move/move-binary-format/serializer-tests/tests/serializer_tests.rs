@@ -10,7 +10,7 @@ use move_binary_format::{
         AddressSpecifier, CompiledModule, CompiledScript, FunctionAttribute, FunctionHandle,
         IdentifierIndex, ResourceSpecifier, Signature, SignatureIndex, SignatureToken, TableIndex,
     },
-    file_format_common::{IDENTIFIER_SIZE_MAX, VERSION_10, VERSION_7, VERSION_MAX},
+    file_format_common::{IDENTIFIER_SIZE_MAX, VERSION_7, VERSION_MAX},
 };
 use move_core_types::{
     ability::AbilitySet, account_address::AccountAddress, identifier::Identifier,
