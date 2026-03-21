@@ -16,7 +16,7 @@ use std::{
 
 const UNSTABLE_MARKER: &str = "-unstable";
 
-pub const LATEST_LANGUAGE_VERSION_VALUE: LanguageVersion = LanguageVersion::V2_6;
+pub const LATEST_LANGUAGE_VERSION_VALUE: LanguageVersion = LanguageVersion::V2_5;
 
 /// Only stable versions are allowed on production networks
 pub const LATEST_STABLE_LANGUAGE_VERSION_VALUE: LanguageVersion = LanguageVersion::V2_3;
@@ -42,8 +42,7 @@ pub mod lang_feature_versions {
     /// This version guards match support for primitive types.
     pub const LANGUAGE_VERSION_FOR_PRIMITIVE_MATCH: LanguageVersion = LanguageVersion::V2_4;
     pub const LANGUAGE_VERSION_FOR_PUBLIC_CONST: LanguageVersion = LanguageVersion::V2_5;
-    pub const LANGUAGE_VERSION_FOR_RAC: LanguageVersion =
-        crate::metadata::LATEST_LANGUAGE_VERSION_VALUE;
+    pub const LANGUAGE_VERSION_FOR_RAC: LanguageVersion = LanguageVersion::V2_6;
 }
 
 // ================================================================================'
