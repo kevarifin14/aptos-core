@@ -570,17 +570,7 @@ impl<'env> ModelBuilder<'env> {
     }
 
     /// Injects a synthetic model-level function `const$<NAME>` for every non-private named
-    /// constant in every module (target and source-dependency alike).  These functions exist in the model so that:
-    ///
-    /// - `exp_builder` can emit a regular `MoveFunction` call when a cross-module constant
-    ///   reference is lowered.
-    /// - `need_to_be_friended_by` detects `package const` accessors automatically through the
-    ///   standard package-function tracking path.
-    ///
-    /// The function body is `ExpData::Value(node_id, const_value)`, which the normal compiler
-    /// pipeline lowers to the appropriate `Ld*` instruction (`LdU64`, `LdTrue`, `LdConst`, …).
-    /// The file-format generator recognises the `const$` name prefix and emits the
-    /// `FunctionAttribute::ConstantAccessor` attribute on the corresponding function handle.
+    /// constant in every module (target and source-dependency alike).
     ///
     /// Must be called after `populate_env()` (so constant values are finalised) and before
     /// `add_friend_decl_for_package_visibility()` (so the friend-injection pass can see the
@@ -596,9 +586,7 @@ impl<'env> ModelBuilder<'env> {
         // Process ALL modules — including source-dependency modules (is_target = false)
         // that appear in the same compilation unit. When a target module refers to a
         // non-private constant from a dependency module, the bytecode generator needs
-        // to find `const$NAME` in the model for that dependency. For binary-loaded
-        // dependencies (e.g. stdlib), all constants are Private, so the visibility
-        // filter below ensures no spurious injections.
+        // to find `const$NAME` in the model for that dependency.
         let module_ids: Vec<ModuleId> = self.env.get_modules().map(|m| m.get_id()).collect();
 
         for module_id in module_ids {
