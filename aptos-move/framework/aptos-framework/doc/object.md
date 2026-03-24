@@ -2357,6 +2357,10 @@ Note: intentionally not using <code>self</code> as first argument, as a.owns(b) 
         };
 
         <b>let</b> <a href="object.md#0x1_object">object</a> = <b>borrow_global</b>&lt;<a href="object.md#0x1_object_ObjectCore">ObjectCore</a>&gt;(current_address);
+        <b>if</b> (<a href="object.md#0x1_object">object</a>.owner == current_address) {
+            // hit a self-owned <a href="object.md#0x1_object">object</a>, no need <b>to</b> <b>continue</b>
+            <b>return</b> <b>false</b>;
+        };
         current_address = <a href="object.md#0x1_object">object</a>.owner;
     };
     <b>true</b>
